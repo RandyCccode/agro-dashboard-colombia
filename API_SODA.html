@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Producción Agrícola por Departamento - Colombia</title>
+    <script src="https://cdn.plot.ly/plotly-latest.min.js"></script>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <style>
+        :root { --primary-color: #002e5f; --accent-color: #28a745; }
+        body { background-color: #f4f7f9; font-family: 'Segoe UI', sans-serif; }
+        
+        /* Loader Animado */
+        #loader {
+            position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+            background: white; z-index: 9999; display: flex; flex-direction: column;
+            justify-content: center; align-items: center;
+        }
+        .spinner {
+            width: 50px; height: 50px; border: 5px solid #f3f3f3;
+            border-top: 5px solid var(--accent-color); border-radius: 50%;
+            animation: spin 1s linear infinite;
+        }
+        @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+
+        .hero { background: var(--primary-color); color: white; padding: 3rem 0; box-shadow: 0 4px 12px rgba(0,0,0,0.1); }
+        .stat-card { background: white; border: none; border-radius: 12px; transition: transform 0.2s; box-shadow: 0 4px 6px rgba(0,0,0,0.05); }
+        .stat-value { font-size: 1.5rem; font-weight: bold; color: var(--primary-color); }
+        
+        .filter-section { margin-top: -30px; position: relative; z-index: 10; }
+        .chart-card { background: white; border-radius: 15px; padding: 20px; box-shadow: 0 10px 30px rgba(0,0,0,0.08); }
+        
+        footer { background: #1a1a1a; color: #999; padding: 40px 0; margin-top: 60px; }
+        footer strong { color: #fff; }
+    </style>
+</head>
+<body>
+
+    <div id="loader">
+        <div class="spinner"></div>
+        <p class="mt-3 fw-bold text-secondary">Obteniendo datos de datos.gov.co...</p>
+    </div>
+
+    <section class="hero text-center">
+        <div class="container">
+            <h1 class="display-5 fw-bold">Producción Agrícola Nacional</h1>
+            <p class="lead opacity-75">Visualización de toneladas producidas por departamento</p>
+            
+            <div class="row g-3 mt-4">
+                <div class="col-6 col-md-3">
+                    <div class="stat-card p-3 text-dark">
+                        <div id="stat-regs" class="stat-value">-</div>
+                        <small class="text-muted text-uppercase fw-bold">Registros</small>
+                    </div>
+                </div>
+                <div class="col-6 col-md-3">
+                    <div class="stat-card p-3 text-dark">
+                        <div id="stat-tons" class="stat-value">-</div>
+                        <small class="text-muted text-uppercase fw-bold">Toneladas Totales</small>
+                    </div>
+                </div>
+                <div class="col-6 col-md-3">
+                    <div class="stat-card p-3 text-dark">
+                        <div id="stat-depts" class="stat-value">-</div>
+                        <small class="text-muted text-uppercase fw-bold">Deptos Activos</small>
+                    </div>
+                </div>
+                <div class="col-6 col-md-3">
+                    <div class="stat-card p-3 text-dark">
+                        <div id="stat-crops" class="stat-value">-</div>
+                        <small class="text-muted text-uppercase fw-bold">Variedad Cultivos</small>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <div class="container filter-section mb-5">
+        <div class="row g-3 justify-content-center">
+            <div class="col-md-10">
+                <div class="bg-white p-4 rounded-4 shadow-lg row g-3">
+                    <div class="col-md-4">
+                        <label class="form-label fw-bold">Filtrar por Departamento</label>
+                        <select id="filter-dept" class="form-select border-2"><option value="all">Todos los Departamentos</option></select>
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label fw-bold">Tipo de Cultivo</label>
+                        <select id="filter-crop" class="form-select border-2"><option value="all">Todos los Cultivos</option></select>
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label fw-bold">Año de Evaluación</label>
+                        <select id="filter-year" class="form-select border-2"><option value="all">Todos los Años</option></select>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="container">
+        <div class="row justify-content-center">
+            <div class="col-md-10">
+                <div class="chart-card">
+                    <div id="main-chart" style="width:100%; height:550px;"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <footer>
+        <div class="container text-center">
+            <p class="mb-1">Fuente: Portal de Datos Abiertos de Colombia (API SODA2)</p>
+            <p class="mb-0">Desarrollado por: <strong>Randy Zapata y Juan Camilo Reyes</strong></p>
+        </div>
+    </footer>
+
+    <script>
+        const API_URL = "https://www.datos.gov.co/resource/2pnw-mmge.json?$limit=5000";
+        let rawData = [];
+
+        async function init() {
+            try {
+                const response = await fetch(API_URL);
+                rawData = await response.json();
+                
+                populateFilters();
+                updateDashboard();
+                
+                document.getElementById('loader').style.display = 'none';
+            } catch (error) {
+                console.error("Error cargando API:", error);
+                document.getElementById('loader').innerHTML = "<p class='text-danger'>Error al conectar con la API.</p>";
+            }
+        }
+
+        function populateFilters() {
+            const depts = [...new Set(rawData.map(d => d.departamento))].sort();
+            const years = [...new Set(rawData.map(d => d.a_o))].sort();
+            
+            const dSelect = document.getElementById('filter-dept');
+            const ySelect = document.getElementById('filter-year');
+
+            depts.forEach(d => dSelect.innerHTML += `<option value="${d}">${d}</option>`);
+            years.forEach(y => ySelect.innerHTML += `<option value="${y}">${y}</option>`);
+
+            dSelect.addEventListener('change', () => { updateCropFilter(); updateDashboard(); });
+            ySelect.addEventListener('change', updateDashboard);
+            document.getElementById('filter-crop').addEventListener('change', updateDashboard);
+            
+            updateCropFilter();
+        }
+
+        function updateCropFilter() {
+            const selectedDept = document.getElementById('filter-dept').value;
+            const filtered = selectedDept === 'all' ? rawData : rawData.filter(d => d.departamento === selectedDept);
+            const crops = [...new Set(filtered.map(d => d.cultivo))].sort();
+            
+            const cSelect = document.getElementById('filter-crop');
+            cSelect.innerHTML = '<option value="all">Todos los Cultivos</option>';
+            crops.forEach(c => cSelect.innerHTML += `<option value="${c}">${c}</option>`);
+        }
+
+        function updateDashboard() {
+            const dept = document.getElementById('filter-dept').value;
+            const crop = document.getElementById('filter-crop').value;
+            const year = document.getElementById('filter-year').value;
+
+            const filtered = rawData.filter(d => {
+                return (dept === 'all' || d.departamento === dept) &&
+                       (crop === 'all' || d.cultivo === crop) &&
+                       (year === 'all' || d.a_o === year);
+            });
+
+            // Actualizar Stats
+            document.getElementById('stat-regs').innerText = filtered.length.toLocaleString();
+            document.getElementById('stat-depts').innerText = [...new Set(filtered.map(d => d.departamento))].length;
+            document.getElementById('stat-crops').innerText = [...new Set(filtered.map(d => d.cultivo))].length;
+            const totalTons = filtered.reduce((acc, curr) => acc + (parseFloat(curr.producci_n_t) || 0), 0);
+            document.getElementById('stat-tons').innerText = Math.round(totalTons).toLocaleString();
+
+            renderMainChart(filtered);
+        }
+
+        function renderMainChart(data) {
+            const prodDepto = {};
+            data.forEach(d => {
+                const nombreDepto = d.departamento;
+                const valor = parseFloat(d.producci_n_t) || 0;
+                prodDepto[nombreDepto] = (prodDepto[nombreDepto] || 0) + valor;
+            });
+
+            // Ordenar de mayor a menor producción
+            const sortedData = Object.entries(prodDepto)
+                .sort((a, b) => b[1] - a[1]);
+
+            const trace = {
+                x: sortedData.map(item => item[0]),
+                y: sortedData.map(item => item[1]),
+                type: 'bar',
+                marker: {
+                    color: sortedData.map((_, i) => `rgba(40, 167, 69, ${1 - (i * 0.02)})`), // Degradado verde
+                    line: { color: 'rgba(0, 46, 95, 0.5)', width: 1 }
+                },
+                hoverinfo: 'x+y',
+                hovertemplate: '<b>%{x}</b><br>Producción: %{y:.2f} t<extra></extra>'
+            };
+
+            const layout = {
+                title: {
+                    text: 'Producción Agrícola Total (Toneladas)',
+                    font: { size: 22, color: '#333' }
+                },
+                xaxis: { 
+                    title: 'Departamento',
+                    tickangle: -45,
+                    automargin: true 
+                },
+                yaxis: { 
+                    title: 'Toneladas (t)',
+                    gridcolor: '#eee'
+                },
+                margin: { t: 80, b: 150, l: 80, r: 40 },
+                paper_bgcolor: 'rgba(0,0,0,0)',
+                plot_bgcolor: 'rgba(0,0,0,0)',
+            };
+
+            const config = { responsive: true, displayModeBar: false };
+
+            Plotly.newPlot('main-chart', [trace], layout, config);
+        }
+
+        init();
+    </script>
+</body>
+</html>
